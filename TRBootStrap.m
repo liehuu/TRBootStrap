@@ -56,18 +56,22 @@ static NSString *const kNotifyLaunched  = @"wiki.qaq.trapp.daemon.launched";
 
 #pragma mark - logging (no CocoaLumberjack dependency)
 
+// File-scope statics instead of function-local ones: the latter emit the C++
+// static-init guards (__cxa_guard_*) into an ObjC file, adding a libstdc++
+// dependency for no benefit.
+static os_log_t gLog = NULL;
+static dispatch_once_t gLogOnce;
+
 static void TRLog(NSString *fmt, ...) {
     // SpringBoard has no useful stderr; use os_log so Console.app can show it.
-    static os_log_t log = NULL;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        log = os_log_create("wiki.qaq.trappboot", "bootstrap");
+    dispatch_once(&gLogOnce, ^{
+        gLog = os_log_create("wiki.qaq.trappboot", "bootstrap");
     });
     va_list ap;
     va_start(ap, fmt);
     NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:ap];
     va_end(ap);
-    if (log) os_log(log, "%{public}@", msg);
+    if (gLog) os_log(gLog, "%{public}@", msg);
 }
 
 #pragma mark - dependency resolution
@@ -88,22 +92,23 @@ static void TRResolveSymbols(void) {
     }
 }
 
+static NSString *gJBRoot = nil;
+static dispatch_once_t gJBRootOnce;
+
 /// Current jbroot prefix, or "" when unknown.
 ///
 /// Priority: libroothide's live answer, then a filesystem scan. Never a
 /// hard-coded path -- the .jbroot-XXXX suffix changes between bootstraps.
 static NSString *TRCurrentJBRoot(void) {
-    static NSString *cached = nil;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
+    dispatch_once(&gJBRootOnce, ^{
         TRResolveSymbols();
         if (sJBRootPath) {
             @try {
                 char *p = sJBRootPath();
-                if (p && *p) cached = [NSString stringWithUTF8String:p];
+                if (p && *p) gJBRoot = [NSString stringWithUTF8String:p];
             } @catch (__unused NSException *e) {}
         }
-        if (!cached.length) {
+        if (!gJBRoot.length) {
             // Fallback: look for the directory that actually holds the app.
             NSArray<NSString *> *roots = @[
                 @"/var/containers/Bundle/Application",
@@ -117,13 +122,13 @@ static NSString *TRCurrentJBRoot(void) {
                     NSString *cand = [root stringByAppendingPathComponent:kid];
                     NSString *app = [cand stringByAppendingPathComponent:
                                      @"Applications/TRApp.app"];
-                    if ([fm fileExistsAtPath:app]) { cached = cand; break; }
+                    if ([fm fileExistsAtPath:app]) { gJBRoot = cand; break; }
                 }
-                if (cached.length) break;
+                if (gJBRoot.length) break;
             }
         }
     });
-    return cached ?: @"";
+    return gJBRoot ?: @"";
 }
 
 /// The daemon plist for the *current* jbroot, or nil.

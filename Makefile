@@ -13,5 +13,8 @@ TRBootStrap_FILES := TRBootStrap.m
 TRBootStrap_CFLAGS := -fobjc-arc -O2 -Wall
 TRBootStrap_FRAMEWORKS := Foundation
 TRBootStrap_PRIVATE_FRAMEWORKS := SpringBoardServices
+# dispatch_once blocks use function-local statics, which emit the C++ guard
+# helpers __cxa_guard_acquire/__cxa_guard_release. Link libc++ for those.
+TRBootStrap_LIBRARIES := c++
 
 include $(THEOS_MAKE_PATH)/tweak.mk
