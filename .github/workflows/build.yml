@@ -8,8 +8,8 @@ on:
 jobs:
   build:
     # macOS runners are unavailable on this account ("macos-14-arm64-us-default
-    # is not supported", and macos-13 sits in the queue indefinitely).
-    # Theos builds on Linux, so use ubuntu-latest: no macOS quota involved.
+    # is not supported"; macos-13 queues forever). Theos cross-compiles on
+    # Linux, so use ubuntu-latest: no macOS quota involved.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,32 +32,35 @@ jobs:
       - name: Install iOS SDK
         run: |
           set -euo pipefail
-          export THEOS=$HOME/theos
+          THEOS=$HOME/theos
           mkdir -p "$THEOS/sdks"
           git clone --depth 1 https://github.com/theos/sdks.git /tmp/theos-sdks
           SDK=$(ls -d /tmp/theos-sdks/iPhoneOS*.sdk 2>/dev/null | sort -V | tail -n 1)
-          if [ -z "$SDK" ]; then
-            echo "no SDK in repo, listing:"; ls /tmp/theos-sdks; exit 1
-          fi
+          [ -n "$SDK" ] || { echo "no SDK found"; ls /tmp/theos-sdks; exit 1; }
           echo "using $SDK"
           cp -r "$SDK" "$THEOS/sdks/"
           ls "$THEOS/sdks"
 
       - name: Build
+        # NOTE: the repo root IS the tweak directory (this workflow lives at
+        # .github/workflows of the project itself), so there is no `tweak/`
+        # subdirectory to cd into. That was the previous failure.
         run: |
           set -euo pipefail
-          cd tweak
+          pwd
+          ls -la
           export THEOS=$HOME/theos
           export THEOS_MAKE_PATH=$THEOS/makefiles
           make clean || true
-          make FINALPACKAGE=1 DEBUG=0 2>&1 | tail -50
+          make FINALPACKAGE=1 DEBUG=0
           echo "--- produced ---"
           find .theos -name '*.dylib' -exec ls -la {} \;
 
       - name: Verify arch
         run: |
           set -euo pipefail
-          f=$(find tweak/.theos -name 'TRBootStrap.dylib' | head -n 1)
+          f=$(find .theos -name 'TRBootStrap.dylib' | head -n 1)
+          [ -n "$f" ] || { echo "artifact missing"; find .theos -type f | head -30; exit 1; }
           echo "artifact: $f"
           file "$f" || true
           xxd -l 32 "$f" || true
@@ -66,5 +69,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: TRBootStrap
-          path: tweak/.theos/obj/**/TRBootStrap.dylib
+          path: .theos/obj/**/TRBootStrap.dylib
           if-no-files-found: error
