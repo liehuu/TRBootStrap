@@ -17,9 +17,15 @@ jobs:
       - name: Install host deps
         run: |
           sudo apt-get update
+          # libxml2 has no install candidate on newer Ubuntu (split into
+          # libxml2-dev / libxml2-utils); Theos does not need it to build.
           sudo apt-get install -y --no-install-recommends \
             build-essential fakeroot rsync curl perl zip unzip git \
-            libxml2 xz-utils libtinfo6 file
+            xz-utils libtinfo6 file || true
+          echo "--- verify essentials ---"
+          for t in make curl perl zip unzip tar; do
+            command -v "$t" || { echo "MISSING $t"; exit 1; }
+          done
 
       - name: Clone Theos
         run: |
