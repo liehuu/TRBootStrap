@@ -9,19 +9,21 @@ jobs:
   build:
     # macOS runners are unavailable on this account ("macos-14-arm64-us-default
     # is not supported"; macos-13 queues forever). Theos cross-compiles on
-    # Linux, so use ubuntu-latest: no macOS quota involved.
-    runs-on: ubuntu-latest
+    # Linux, so ubuntu-22.04 is used: it still packages libtinfo5, which the
+    # prebuilt iOS clang (LLVM 10) needs. ubuntu-latest (26.04) ships only
+    # libtinfo6 and lacks the NCURSES_TINFO_5.0 version the binary requires.
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
 
       - name: Install host deps
         run: |
           sudo apt-get update
-          # libxml2 has no install candidate on newer Ubuntu (split into
-          # libxml2-dev / libxml2-utils); Theos does not need it to build.
+          # libtinfo5 is required by the LLVM 10 toolchain (NCURSES_TINFO_5.0
+          # symbol version). ubuntu-22.04 still provides it.
           sudo apt-get install -y --no-install-recommends \
             build-essential fakeroot rsync curl perl zip unzip git \
-            xz-utils libtinfo6 file || true
+            xz-utils file libtinfo5 libncurses5 libxml2 || true
           echo "--- verify essentials ---"
           for t in make curl perl zip unzip tar; do
             command -v "$t" || { echo "MISSING $t"; exit 1; }
@@ -56,21 +58,11 @@ jobs:
           echo "--- toolchain ---"
           ls "$THEOS/toolchain/linux/iphone/bin" | head
 
-          # The prebuilt clang links against libtinfo.so.5, but modern Ubuntu
-          # only ships .so.6. Provide a compat symlink so it can start.
-          if [ ! -e /usr/lib/x86_64-linux-gnu/libtinfo.so.5 ]; then
-            sudo ln -sf /usr/lib/x86_64-linux-gnu/libtinfo.so.6 \
-                        /usr/lib/x86_64-linux-gnu/libtinfo.so.5 || true
-          fi
-          # ncurses may be the provider instead
-          if [ ! -e /usr/lib/x86_64-linux-gnu/libtinfo.so.5 ]; then
-            sudo ln -sf /lib/x86_64-linux-gnu/libncurses.so.6 \
-                        /usr/lib/x86_64-linux-gnu/libtinfo.so.5 || true
-          fi
-          sudo ldconfig || true
-
           "$THEOS/toolchain/linux/iphone/bin/clang" --version || {
-            echo "clang still cannot start"; ldd "$THEOS/toolchain/linux/iphone/bin/clang" || true; exit 1; }
+            echo "clang cannot start; dependency report:"
+            ldd "$THEOS/toolchain/linux/iphone/bin/clang" || true
+            ldd "$THEOS/toolchain/linux/iphone/lib/libLLVM-10.so" || true
+            exit 1; }
 
       - name: Install iOS SDK
         run: |
