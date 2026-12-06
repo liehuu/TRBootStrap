@@ -55,7 +55,22 @@ jobs:
           rm -rf "$TMP" /tmp/tc.tar.lzma
           echo "--- toolchain ---"
           ls "$THEOS/toolchain/linux/iphone/bin" | head
-          "$THEOS/toolchain/linux/iphone/bin/clang" --version
+
+          # The prebuilt clang links against libtinfo.so.5, but modern Ubuntu
+          # only ships .so.6. Provide a compat symlink so it can start.
+          if [ ! -e /usr/lib/x86_64-linux-gnu/libtinfo.so.5 ]; then
+            sudo ln -sf /usr/lib/x86_64-linux-gnu/libtinfo.so.6 \
+                        /usr/lib/x86_64-linux-gnu/libtinfo.so.5 || true
+          fi
+          # ncurses may be the provider instead
+          if [ ! -e /usr/lib/x86_64-linux-gnu/libtinfo.so.5 ]; then
+            sudo ln -sf /lib/x86_64-linux-gnu/libncurses.so.6 \
+                        /usr/lib/x86_64-linux-gnu/libtinfo.so.5 || true
+          fi
+          sudo ldconfig || true
+
+          "$THEOS/toolchain/linux/iphone/bin/clang" --version || {
+            echo "clang still cannot start"; ldd "$THEOS/toolchain/linux/iphone/bin/clang" || true; exit 1; }
 
       - name: Install iOS SDK
         run: |
