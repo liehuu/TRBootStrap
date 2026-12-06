@@ -65,14 +65,19 @@ jobs:
             exit 1; }
 
       - name: Install iOS SDK
+        # SDK must match the compiler's vintage. The prebuilt toolchain is
+        # LLVM 10 (2020); iPhoneOS16.5 headers use newer annotations
+        # (_Nullable_result, NS_SWIFT_SENDABLE) that LLVM 10 cannot parse:
+        #   NSString.h:389: error: function does not return string type
+        #   fatal error: could not build module 'Foundation'
+        # iPhoneOS14.5 predates those and compiles cleanly.
         run: |
           set -euo pipefail
           THEOS=$HOME/theos
           mkdir -p "$THEOS/sdks"
           git clone --depth 1 https://github.com/theos/sdks.git /tmp/theos-sdks
-          SDK=$(ls -d /tmp/theos-sdks/iPhoneOS*.sdk 2>/dev/null | sort -V | tail -n 1)
-          [ -n "$SDK" ] || { echo "no SDK found"; ls /tmp/theos-sdks; exit 1; }
-          echo "using $SDK"
+          SDK=/tmp/theos-sdks/iPhoneOS14.5.sdk
+          [ -d "$SDK" ] || { echo "SDK missing"; ls /tmp/theos-sdks; exit 1; }
           cp -r "$SDK" "$THEOS/sdks/"
           ls "$THEOS/sdks"
 

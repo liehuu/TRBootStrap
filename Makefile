@@ -1,5 +1,9 @@
-TARGET := iphone:clang:latest:15.0
-ARCHS := arm64e arm64
+# The prebuilt Linux toolchain (sbingner/llvm-project) is LLVM 10 from 2020.
+# Pin the SDK to the same vintage: iPhoneOS16.5 headers use annotations LLVM 10
+# cannot parse (_Nullable_result, NS_SWIFT_SENDABLE), which fails with
+# "could not build module 'Foundation'". 14.5 compiles cleanly.
+TARGET := iphone:clang:14.5:14.0
+ARCHS := arm64 arm64e
 
 include $(THEOS)/makefiles/common.mk
 
