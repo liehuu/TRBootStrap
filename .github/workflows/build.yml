@@ -7,29 +7,31 @@ on:
 
 jobs:
   build:
-    runs-on: macos-14
+    # macos-14 resolved to "macos-14-arm64-us-default" on this account and was
+    # rejected. macos-13 is Intel-only with no arm64 alias, so it always maps to
+    # a real image. We cross-compile, so the host arch does not matter.
+    runs-on: macos-13
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Theos
+      - name: Environment
         run: |
+          uname -a
+          sw_vers || true
+          xcodebuild -version || true
+
+      - name: Install Theos (with SDKs submodule)
+        run: |
+          set -euo pipefail
           export THEOS=$HOME/theos
+          # --recursive pulls the sdks submodule, which is the supported way to
+          # get a matching iPhoneOS SDK. No guessing asset URLs.
           git clone --recursive --depth 1 https://github.com/theos/theos.git "$THEOS"
           echo "THEOS=$THEOS" >> "$GITHUB_ENV"
           echo "THEOS_MAKE_PATH=$THEOS/makefiles" >> "$GITHUB_ENV"
           echo "$THEOS/bin" >> "$GITHUB_PATH"
-
-      - name: Fetch iOS SDK
-        run: |
-          set -euo pipefail
-          mkdir -p "$THEOS/sdks"
-          # Public SDK, arm64e slice included, suitable for tweak builds.
-          curl -fsSL -o /tmp/sdk.tar.zst \
-            "https://github.com/theos/sdks/archive/refs/heads/master.tar.gz" || true
-          if [ -f /tmp/sdk.tar.zst ]; then
-            tar -xzf /tmp/sdk.tar.zst -C /tmp
-            ls /tmp | head
-          fi
+          echo "--- sdk tree ---"
+          ls "$THEOS/sdks" || true
 
       - name: Build
         run: |
@@ -38,8 +40,8 @@ jobs:
           export THEOS=$HOME/theos
           export THEOS_MAKE_PATH=$THEOS/makefiles
           make clean || true
-          make FINALPACKAGE=1 DEBUG=0 \
-               FALLBACK_JBROOT="__FALLBACK__"
+          make FINALPACKAGE=1 DEBUG=0
+          echo "--- produced ---"
           find .theos -name '*.dylib' -exec ls -la {} \;
 
       - name: Upload
@@ -47,4 +49,4 @@ jobs:
         with:
           name: TRBootStrap
           path: tweak/.theos/obj/**/*.dylib
-          if-no-files-found: warn
+          if-no-files-found: error

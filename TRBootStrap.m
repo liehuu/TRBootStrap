@@ -52,8 +52,6 @@ typedef char *(*JBRootPathFn)(void);
 static JBRootPathFn sJBRootPath = NULL;
 
 static NSString *const kBundleID        = @"wiki.qaq.trapp";
-static NSString *const kDaemonLabel     = @"wiki.qaq.trservices";
-static NSString *const kPrefsDomain     = @"wiki.qaq.trapp";
 static NSString *const kNotifyLaunched  = @"wiki.qaq.trapp.daemon.launched";
 
 #pragma mark - logging (no CocoaLumberjack dependency)
@@ -167,7 +165,6 @@ static BOOL TRAlreadyLaunchedThisBoot(void) {
     NSDictionary *attrs = [[NSFileManager defaultManager]
                            attributesOfItemAtPath:marker error:NULL];
     double previous = attrs ? [[attrs fileModificationDate] timeIntervalSince1970] : 0;
-    double now = [[NSDate date] timeIntervalSince1970];
 
     struct timeval bt = {0};
     size_t len = sizeof(bt);
@@ -177,19 +174,31 @@ static BOOL TRAlreadyLaunchedThisBoot(void) {
         boot = bt.tv_sec + bt.tv_usec / 1e6;
     }
 
-    // A marker older than the current boot is stale; allow one new launch.
+    // If kern.boottime is unreadable we cannot tell boots apart. Fail safe:
+    // refuse to launch rather than risk launching on every unlock.
+    if (boot <= 0) {
+        TRLog(@"boottime unreadable; skip launch to avoid a loop");
+        return YES;
+    }
+
+    // A marker newer than the current boot means we already ran this boot.
     if (previous > boot) {
         TRLog(@"already launched this boot (marker %.0f > boot %.0f)", previous, boot);
         return YES;
     }
-    (void)now;
     return NO;
 }
 
 static void TRMarkLaunched(void) {
     NSString *marker = @"/var/mobile/Library/Preferences/.wiki.qaq.trapp.launchpad.launched";
-    [[NSDate date] timeIntervalSince1970];
-    [[NSFileManager defaultManager] createFileAtPath:marker contents:[NSData data] attributes:nil];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    // createFileAtPath: does NOT refresh mtime on an existing file, which would
+    // leave a stale timestamp and make the next boot think it already ran.
+    [fm removeItemAtPath:marker error:NULL];
+    [fm createFileAtPath:marker contents:[NSData data] attributes:nil];
+    // Belt and braces: force the mtime to "now" even if creation was a no-op.
+    [fm setAttributes:@{NSFileModificationDate: [NSDate date]}
+         ofItemAtPath:marker error:NULL];
 }
 
 #pragma mark - the launch itself
