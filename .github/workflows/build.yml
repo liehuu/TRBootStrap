@@ -14,20 +14,42 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install toolchain deps
+      - name: Install host deps
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang lld make git curl xz-utils file
+            build-essential fakeroot rsync curl perl zip unzip git \
+            libxml2 xz-utils libtinfo6 file
 
       - name: Clone Theos
         run: |
           set -euo pipefail
-          export THEOS=$HOME/theos
+          THEOS=$HOME/theos
           git clone --recursive --depth 1 https://github.com/theos/theos.git "$THEOS"
           echo "THEOS=$THEOS" >> "$GITHUB_ENV"
           echo "THEOS_MAKE_PATH=$THEOS/makefiles" >> "$GITHUB_ENV"
           echo "$THEOS/bin" >> "$GITHUB_PATH"
+
+      - name: Install iOS clang toolchain
+        # Linux has no clang that targets iOS, so Theos needs a prebuilt one.
+        # sbingner/llvm-project publishes exactly that.
+        run: |
+          set -euo pipefail
+          THEOS=$HOME/theos
+          URL=https://github.com/sbingner/llvm-project/releases/latest/download/linux-ios-arm64e-clang-toolchain.tar.lzma
+          curl -fL -o /tmp/tc.tar.lzma "$URL"
+          echo "downloaded $(stat -c%s /tmp/tc.tar.lzma) bytes"
+          TMP=$(mktemp -d)
+          tar --lzma -xf /tmp/tc.tar.lzma -C "$TMP"
+          ls "$TMP"
+          mkdir -p "$THEOS/toolchain/linux/iphone"
+          # the archive contains a single top-level dir
+          TOP=$(ls -d "$TMP"/*/ | head -n 1)
+          cp -a "$TOP". "$THEOS/toolchain/linux/iphone/"
+          rm -rf "$TMP" /tmp/tc.tar.lzma
+          echo "--- toolchain ---"
+          ls "$THEOS/toolchain/linux/iphone/bin" | head
+          "$THEOS/toolchain/linux/iphone/bin/clang" --version
 
       - name: Install iOS SDK
         run: |
@@ -42,19 +64,14 @@ jobs:
           ls "$THEOS/sdks"
 
       - name: Build
-        # NOTE: the repo root IS the tweak directory (this workflow lives at
-        # .github/workflows of the project itself), so there is no `tweak/`
-        # subdirectory to cd into. That was the previous failure.
         run: |
           set -euo pipefail
-          pwd
-          ls -la
           export THEOS=$HOME/theos
           export THEOS_MAKE_PATH=$THEOS/makefiles
           make clean || true
-          make FINALPACKAGE=1 DEBUG=0
+          make FINALPACKAGE=1 DEBUG=0 2>&1 | tail -60
           echo "--- produced ---"
-          find .theos -name '*.dylib' -exec ls -la {} \;
+          find .theos -name '*.dylib' -exec ls -la {} \; || true
 
       - name: Verify arch
         run: |
