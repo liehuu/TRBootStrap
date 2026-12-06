@@ -7,31 +7,41 @@ on:
 
 jobs:
   build:
-    # macos-14 resolved to "macos-14-arm64-us-default" on this account and was
-    # rejected. macos-13 is Intel-only with no arm64 alias, so it always maps to
-    # a real image. We cross-compile, so the host arch does not matter.
-    runs-on: macos-13
+    # macOS runners are unavailable on this account ("macos-14-arm64-us-default
+    # is not supported", and macos-13 sits in the queue indefinitely).
+    # Theos builds on Linux, so use ubuntu-latest: no macOS quota involved.
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Environment
+      - name: Install toolchain deps
         run: |
-          uname -a
-          sw_vers || true
-          xcodebuild -version || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang lld make git curl xz-utils file
 
-      - name: Install Theos (with SDKs submodule)
+      - name: Clone Theos
         run: |
           set -euo pipefail
           export THEOS=$HOME/theos
-          # --recursive pulls the sdks submodule, which is the supported way to
-          # get a matching iPhoneOS SDK. No guessing asset URLs.
           git clone --recursive --depth 1 https://github.com/theos/theos.git "$THEOS"
           echo "THEOS=$THEOS" >> "$GITHUB_ENV"
           echo "THEOS_MAKE_PATH=$THEOS/makefiles" >> "$GITHUB_ENV"
           echo "$THEOS/bin" >> "$GITHUB_PATH"
-          echo "--- sdk tree ---"
-          ls "$THEOS/sdks" || true
+
+      - name: Install iOS SDK
+        run: |
+          set -euo pipefail
+          export THEOS=$HOME/theos
+          mkdir -p "$THEOS/sdks"
+          git clone --depth 1 https://github.com/theos/sdks.git /tmp/theos-sdks
+          SDK=$(ls -d /tmp/theos-sdks/iPhoneOS*.sdk 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$SDK" ]; then
+            echo "no SDK in repo, listing:"; ls /tmp/theos-sdks; exit 1
+          fi
+          echo "using $SDK"
+          cp -r "$SDK" "$THEOS/sdks/"
+          ls "$THEOS/sdks"
 
       - name: Build
         run: |
@@ -40,13 +50,21 @@ jobs:
           export THEOS=$HOME/theos
           export THEOS_MAKE_PATH=$THEOS/makefiles
           make clean || true
-          make FINALPACKAGE=1 DEBUG=0
+          make FINALPACKAGE=1 DEBUG=0 2>&1 | tail -50
           echo "--- produced ---"
           find .theos -name '*.dylib' -exec ls -la {} \;
+
+      - name: Verify arch
+        run: |
+          set -euo pipefail
+          f=$(find tweak/.theos -name 'TRBootStrap.dylib' | head -n 1)
+          echo "artifact: $f"
+          file "$f" || true
+          xxd -l 32 "$f" || true
 
       - name: Upload
         uses: actions/upload-artifact@v4
         with:
           name: TRBootStrap
-          path: tweak/.theos/obj/**/*.dylib
+          path: tweak/.theos/obj/**/TRBootStrap.dylib
           if-no-files-found: error
